@@ -1,7 +1,7 @@
 import ray
 
 from slime.ray.placement_group import create_placement_groups, create_rollout_manager, create_training_models
-from slime.utils.arguments import parse_args
+import slime.utils.arguments
 from slime.utils.logging_utils import configure_logger, finish_tracking, init_tracking, update_tracking_open_metrics
 from slime.utils.misc import should_run_periodic_action
 
@@ -103,5 +103,5 @@ def train(args):
 
 
 if __name__ == "__main__":
-    args = parse_args()
+    args = slime.utils.arguments.parse_args()
     train(args)

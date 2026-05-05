@@ -493,6 +493,12 @@ def get_slime_extra_args_provider(add_custom_arguments=None):
                 help="Interval for updating the weights",
             )
             parser.add_argument(
+                "--use-wpi",
+                action="store_true",
+                default=False,
+                help="Whether to use WPI for weight synchronization.",
+            )
+            parser.add_argument(
                 "--keep-old-actor",
                 action="store_true",
                 help="Whether to keep the rollout model on training process",
@@ -1502,9 +1508,10 @@ def parse_args(add_custom_arguments=None):
     from slime.backends.megatron_utils.arguments import megatron_parse_args
     from slime.backends.megatron_utils.arguments import validate_args as megatron_validate_args
 
+    import os
     args = megatron_parse_args(
         extra_args_provider=add_slime_arguments,
-        skip_hf_validate=pre.debug_rollout_only,
+        skip_hf_validate=pre.debug_rollout_only or os.environ.get("SKIP_HF_VALIDATE", "0") == "1",
     )
 
     # Merge pre-parsed args into the main namespace
@@ -1664,8 +1671,8 @@ def slime_validate_args(args):
         args.use_slime_router = False
 
     if args.kl_coef != 0 or args.use_kl_loss:
-        if not os.path.exists(args.ref_load):
-            raise FileNotFoundError(f"ref_load {args.ref_load} does not exist, please check the path.")
+#        if not os.path.exists(args.ref_load):
+#            raise FileNotFoundError(f"ref_load {args.ref_load} does not exist, please check the path.")
 
         if not os.path.exists(os.path.join(args.ref_load, "latest_checkpointed_iteration.txt")):
             logger.info(

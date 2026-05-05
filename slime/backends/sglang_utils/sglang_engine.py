@@ -12,6 +12,7 @@ from packaging.version import parse
 from sglang.srt.server_args import ServerArgs
 from sglang.srt.utils import kill_process_tree
 from urllib3.exceptions import NewConnectionError
+import ray
 
 from slime.backends.sglang_utils.external import get_server_info
 from slime.ray.ray_actor import RayActor
@@ -62,6 +63,8 @@ def launch_server_process(server_args: ServerArgs) -> multiprocessing.Process:
 
     multiprocessing.set_start_method("spawn", force=True)
     server_args.host = server_args.host.strip("[]")
+    import os
+    os.environ["CUDA_VISIBLE_DEVICES"] = "0"
     p = multiprocessing.Process(target=launch_server, args=(server_args,))
     p.start()
 
@@ -184,6 +187,7 @@ class SGLangEngine(RayActor):
 
     def _init_normal(self, server_args_dict):
         logger.info(f"Launch HttpServerEngineAdapter at: {self.server_host}:{self.server_port}")
+        server_args_dict["base_gpu_id"] = 0
         self.process = launch_server_process(ServerArgs(**server_args_dict))
         self._register_to_router(server_args_dict)
 
@@ -311,6 +315,9 @@ class SGLangEngine(RayActor):
         if self.node_rank != 0:
             return None
         return f"http://{self.server_host}:{self.server_port}"
+
+    def get_node_ip(self):
+        return os.environ.get("MY_NODE_IP")
 
     def shutdown(self):
         if self.args.rollout_external:
