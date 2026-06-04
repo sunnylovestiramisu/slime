@@ -520,6 +520,13 @@ def get_slime_extra_args_provider(add_custom_arguments=None):
                 nargs="+",
                 help="Address and ports of the external engines.",
             )
+            parser.add_argument(
+                "--inference-backend",
+                type=str,
+                choices=["sglang", "vllm"],
+                default="sglang",
+                help="The inference backend to use for rollout.",
+            )
             return parser
 
         def add_fault_tolerance_arguments(parser):

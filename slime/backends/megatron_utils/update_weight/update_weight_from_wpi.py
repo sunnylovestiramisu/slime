@@ -91,6 +91,10 @@ class UpdateWeightFromWPI:
                 logger.warning(f"WPI: Failed to get IP from engine: {e}")
                 
         self.target_node_ids = list(set(self.target_node_ids))
+        my_node_ip = os.environ.get("MY_NODE_IP")
+        if my_node_ip and my_node_ip in self.target_node_ids:
+            self.target_node_ids.remove(my_node_ip)
+            logger.info(f"WPI: Removed local node IP {my_node_ip} from targets")
         logger.info(f"WPI: Discovered target node IDs: {self.target_node_ids}")
 
         WPIClient = _import_wpi_client()
@@ -178,32 +182,66 @@ class UpdateWeightFromWPI:
             total_bytes = offset
             logger.info(f"WPI: Packed {len(names)} params ({total_bytes} bytes)")
 
-            # 1. Tell SGLang to prepare WPI (allocate buffer)
-            import requests
-            for engine in self.rollout_engines:
-                url = ray.get(engine.get_url.remote())
-                if not url:
-                    continue
-                endpoint = f"{url}/update_weights_from_wpi"
-                payload = {
-                    "update_info": {},
-                    "prepare_only": True,
-                    "buffer_id": self.buffer_id,
-                    "buffer_size": self.buffer_size,
-                }
-                logger.info(f"WPI: Sending prepare request to {endpoint}")
-                response = requests.post(endpoint, json=payload, timeout=300)
-                response.raise_for_status()
+            is_vllm = getattr(self.args, "inference_backend", "sglang") == "vllm"
 
-            # 2. Trigger NCCL broadcast via WPI driver
-            self.client.propagate(
-                buffer_id=self.buffer_id,
-                target_node_ids=self.target_node_ids,
-            )
-            logger.info("WPI: Propagation triggered")
+            # 1. Tell SGLang to prepare WPI (allocate buffer) - Skip for vLLM
+            if not is_vllm:
+                import requests
+                for engine in self.rollout_engines:
+                    url = ray.get(engine.get_url.remote())
+                    if not url:
+                        continue
+                    endpoint = f"{url}/update_weights_from_wpi"
+                    payload = {
+                        "update_info": {},
+                        "prepare_only": True,
+                        "buffer_id": self.buffer_id,
+                        "buffer_size": self.buffer_size,
+                    }
+                    logger.info(f"WPI: Sending prepare request to {endpoint}")
+                    response = requests.post(endpoint, json=payload, timeout=300)
+                    response.raise_for_status()
 
-            # Send metadata to SGLang engines via HTTP
-            # We need to add endpoint `/update_weights_from_wpi` to SGLang
+            # 2. Trigger NCCL transfer via WPI driver
+            use_scatter = os.environ.get("WPI_USE_SCATTER", "0") == "1"
+            
+            if use_scatter:
+                from wpi_client.proto import wpi_pb2
+                
+                shard_assignments = []
+                num_shards = getattr(self.args, "tensor_model_parallel_size", 1)
+                shard_size = self.buffer_size // num_shards
+                
+                logger.info(f"WPI: SCATTER mode enabled. Splitting {self.buffer_size} bytes into {num_shards} shards of {shard_size} bytes.")
+                
+                for i in range(num_shards):
+                    # Distribute shards across target nodes (round-robin)
+                    target_node = self.target_node_ids[i % len(self.target_node_ids)]
+                    
+                    assignment = wpi_pb2.ShardAssignment(
+                        target_node_id=target_node,
+                        shard_index=i,
+                        offset_bytes=i * shard_size,
+                        length_bytes=shard_size,
+                    )
+                    shard_assignments.append(assignment)
+                
+                self.client.propagate(
+                    buffer_id=self.buffer_id,
+                    target_node_ids=self.target_node_ids,
+                    mode=1, # SCATTER
+                    shard_assignments=shard_assignments,
+                )
+                logger.info("WPI: SCATTER Propagation triggered")
+            else:
+                self.client.propagate(
+                    buffer_id=self.buffer_id,
+                    target_node_ids=self.target_node_ids,
+                    mode=0, # BROADCAST
+                )
+                logger.info("WPI: BROADCAST Propagation triggered")
+
+            # Send metadata via HTTP
             import requests
             
             update_info = {
@@ -214,19 +252,21 @@ class UpdateWeightFromWPI:
                 "total_bytes": total_bytes,
             }
             
-            # We acquire lock to prevent concurrent updates if needed, 
-            # but WPI might not need it as it's a single broadcast.
-            # Let's follow the lock pattern from UpdateWeightFromDistributed if needed.
-            
             for engine in self.rollout_engines:
                 url = ray.get(engine.get_url.remote())
                 if not url:
                     continue
-                endpoint = f"{url}/update_weights_from_wpi"
-                payload = {
-                    "update_info": update_info,
-                    "weight_version": str(self.weight_version),
-                }
+                
+                if is_vllm:
+                    endpoint = f"{url}/update_weights"
+                    payload = {"update_info": update_info}
+                else:
+                    endpoint = f"{url}/update_weights_from_wpi"
+                    payload = {
+                        "update_info": update_info,
+                        "weight_version": str(self.weight_version),
+                    }
+                    
                 logger.info(f"WPI: Sending metadata to {endpoint}")
                 response = requests.post(endpoint, json=payload, timeout=300)
                 response.raise_for_status()

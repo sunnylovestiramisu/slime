@@ -1,6 +1,8 @@
 import gc
 import os
 import shutil
+import faulthandler
+faulthandler.enable()
 
 import torch
 import torch.distributed as dist
@@ -98,24 +100,31 @@ def main():
     os.environ.setdefault("LOCAL_RANK", str(local_rank))
     os.environ.setdefault("MASTER_ADDR", "localhost")
     os.environ.setdefault("MASTER_PORT", "12355")
+    print("DEBUG: Calling dist.init_process_group()")
     dist.init_process_group(
         backend="nccl",
         world_size=world_size,
         rank=global_rank,
         device_id=torch.device(f"cuda:{local_rank}"),
     )
+    print("DEBUG: dist.init_process_group() completed")
+    print("DEBUG: Calling get_args()")
     args = get_args()
+    print("DEBUG: Calling init(args)")
     init(args)
 
     # if using AMD gpus, we have to do the conversion in cpu
     if hasattr(torch.version, "hip") and torch.version.hip is not None:
         assert args.use_cpu_initialization, "AMD GPU requires --use_cpu_initialization=True"
 
+    print("DEBUG: Calling get_model()")
     model = get_model(get_model_provider_func(args), ModelType.encoder_or_decoder, wrap_with_ddp=False)
 
     # Load model
     hf_model_path = args.hf_checkpoint
+    print("DEBUG: Calling AutoBridge.from_pretrained()")
     bridge = AutoBridge.from_pretrained(hf_model_path, trust_remote_code=True)
+    print("DEBUG: Calling bridge.load_weights()")
     bridge.load_weights(model, hf_model_path, memory_efficient=True)
     print(f"Model loaded: {hf_model_path}")
 

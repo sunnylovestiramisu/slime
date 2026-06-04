@@ -222,6 +222,7 @@ def setup_model_and_optimizer(
     for f in dataclasses.fields(OptimizerConfig):
         if hasattr(args, f.name):
             kwargs[f.name] = getattr(args, f.name)
+    logger.info(f"DEBUG: OptimizerConfig kwargs: main_grads_dtype={kwargs.get('main_grads_dtype')}, type={type(kwargs.get('main_grads_dtype'))}, precision_aware={kwargs.get('precision_aware_optimizer')}")
     config = OptimizerConfig(**kwargs)
     config.timers = None
 

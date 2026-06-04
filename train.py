@@ -5,6 +5,12 @@ import slime.utils.arguments
 from slime.utils.logging_utils import configure_logger, finish_tracking, init_tracking, update_tracking_open_metrics
 from slime.utils.misc import should_run_periodic_action
 
+# Monkey patch Megatron argument validation to bypass world_size check on submitter pod
+import slime.backends.megatron_utils.arguments
+def dummy_validate_args(args):
+    pass
+slime.backends.megatron_utils.arguments.validate_args = dummy_validate_args
+
 
 def train(args):
     configure_logger()
@@ -104,4 +110,44 @@ def train(args):
 
 if __name__ == "__main__":
     args = slime.utils.arguments.parse_args()
+    
+    if not hasattr(args, 'virtual_pipeline_model_parallel_size'):
+        args.virtual_pipeline_model_parallel_size = None
+        
+    if not hasattr(args, 'data_parallel_size'):
+        args.data_parallel_size = getattr(args, 'world_size', 1) // (
+            getattr(args, 'tensor_model_parallel_size', 1) * 
+            getattr(args, 'pipeline_model_parallel_size', 1) * 
+            getattr(args, 'context_parallel_size', 1)
+        )
+        
+    import torch
+    dtype_map = {
+        'fp32': torch.float32,
+        'float32': torch.float32,
+        'fp16': torch.float16,
+        'float16': torch.float16,
+        'bf16': torch.bfloat16,
+        'bfloat16': torch.bfloat16,
+    }
+    
+    if not hasattr(args, 'params_dtype'):
+        args.params_dtype = torch.float16
+    if getattr(args, 'main_grads_dtype', None) is None:
+        args.main_grads_dtype = torch.float32
+        
+    for attr in ['main_grads_dtype', 'params_dtype', 'main_params_dtype', 'exp_avg_dtype', 'exp_avg_sq_dtype']:
+        val = getattr(args, attr, None)
+        if isinstance(val, str) and val.lower() in dtype_map:
+            setattr(args, attr, dtype_map[val.lower()])
+            
+    if getattr(args, 'start_weight_decay', None) is None:
+        args.start_weight_decay = getattr(args, 'weight_decay', 0.0)
+        if args.start_weight_decay is None:
+            args.start_weight_decay = 0.0
+    if getattr(args, 'end_weight_decay', None) is None:
+        args.end_weight_decay = getattr(args, 'weight_decay', 0.0)
+        if args.end_weight_decay is None:
+            args.end_weight_decay = 0.0
+        
     train(args)

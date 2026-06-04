@@ -44,7 +44,7 @@ def _create_placement_group(num_gpus):
         return None, [], []
 
     bundles = [{"GPU": 1, "CPU": 1} for _ in range(num_gpus)]
-    pg = placement_group(bundles, strategy="PACK")
+    pg = placement_group(bundles, strategy="SPREAD")
     num_bundles = len(bundles)
 
     ray.get(pg.ready())

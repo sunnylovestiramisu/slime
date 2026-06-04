@@ -100,7 +100,11 @@ class ServerGroup:
             rollout_num_gpus_per_engine=self.args.rollout_num_gpus_per_engine,
         )
 
-        RolloutRayActor = ray.remote(SGLangEngine)
+        if getattr(self.args, "inference_backend", "sglang") == "vllm":
+            from slime.backends.vllm_utils.vllm_engine import VllmEngine
+            RolloutRayActor = ray.remote(VllmEngine)
+        else:
+            RolloutRayActor = ray.remote(SGLangEngine)
 
         rollout_engines = []
         for i in range(len(self.all_engines)):

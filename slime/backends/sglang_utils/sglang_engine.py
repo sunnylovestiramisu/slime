@@ -64,7 +64,8 @@ def launch_server_process(server_args: ServerArgs) -> multiprocessing.Process:
     multiprocessing.set_start_method("spawn", force=True)
     server_args.host = server_args.host.strip("[]")
     import os
-    os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+    # Commented out to allow multi-GPU engines to see all allocated GPUs
+    # os.environ["CUDA_VISIBLE_DEVICES"] = "0"
     p = multiprocessing.Process(target=launch_server, args=(server_args,))
     p.start()
 
